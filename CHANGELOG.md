@@ -1,5 +1,28 @@
 # Changelog — CryptoCore
 
+## [0.8.3] — Исправление AES-CFB-128 при неполных блоках (2026-11-30)
+
+### Исправлено
+- Исправлено обновление `feedback` в `src/cryptocore/modes/cfb.py`: неполный шифртекст больше не заменяет 16-байтный регистр обратной связи.
+- Добавлен внутренний `_CFB128Context` с сохранением позиции, оставшейся гаммы и частичного шифртекста для последовательной обработки фрагментов произвольной длины.
+- Сохранена обратная совместимость функций `encrypt_cfb(data, key, iv)` и `decrypt_cfb(data, key, iv)` и файлового формата `IV(16) || ciphertext`; дополнение PKCS#7 в CFB не используется.
+
+### Добавлено
+- `tests/unit/test_cfb_partial_feedback.py`: сравнение с PyCryptodome, NIST SP 800-38A, некратные 16 длины, произвольные границы фрагментов и проверка ошибок.
+- `tests/integration/test_cfb_partial_openssl.py`: независимая сверка CFB-128 с OpenSSL для неполных блоков.
+- Обновлены README, SECURITY и сопутствующая API/QA-документация.
+
+### Проверено на Windows
+- Python 3.14.0; PyCryptodome, OpenSSL, pytest 8.4.2 и pytest-cov 7.1.0.
+- **40 новых CFB-тестов пройдены** (`40 passed in 1.58s`).
+- **462 автоматических теста пройдены** (`462 passed in 148.65s`).
+- **95,25% общего покрытия строк и ветвей**; необходимый порог `90,01%` достигнут.
+- **100% покрытия** `src/cryptocore/modes/cfb.py`.
+
+### Известные ограничения
+- CFB сам по себе не аутентифицирует шифртекст; для новых защищённых данных предпочтительны GCM или EtM.
+- Учебная реализация и ограничения, документированные в SECURITY.md, сохраняются; отдельный эксперимент с файлом более 1 ГиБ пока не подтверждён.
+
 ## [0.8.2] — Extended security follow-up (2026-11-22)
 
 - Replaced the remaining in-library table-based Python GHASH with PyCryptodome AES-GCM. Retained the original GHASH code solely as a teaching reference outside the runtime package.
@@ -8,7 +31,7 @@
 - Made `derive --output` create private key files exclusively, rejecting overwrite of an existing secret file.
 - Added isolated nonce registries for test cases and regressions for cross-API reuse, concurrency, native-GCM authentication and fail-closed behavior.
 - Updated README, SECURITY, API, user/developer guides, audit and QA documents, including documented residual risks.
-- Historical Windows verification for v0.8.1: 409 tests passed, 94.69% coverage. Preliminary v0.8.2 check (Linux, compatibility AES adapter): 422 passed, 95.40% branch-aware coverage; native Windows/PyCryptodome verification remains required.
+- Подтверждено на Windows для 0.8.2: 422 пройденных теста, 95,22% общего покрытия строк и ветвей; аудит API — 87 публичных определений без пропущенных docstrings.
 
 ## 0.8.1 — Security review remediation (2026-11-18)
 

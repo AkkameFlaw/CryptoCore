@@ -1,124 +1,97 @@
-"""AES-128 CFB-128 mode without padding."""
+"""AES-128 CFB-128 mode, including incomplete final blocks."""
 
 from Crypto.Cipher import AES
 
-from .common import (
-    BLOCK_SIZE,
-    validate_iv,
-    validate_key,
-    xor_bytes,
-)
+from .common import BLOCK_SIZE, validate_iv, validate_key, xor_bytes
 
 
-def encrypt_cfb(
-    data: bytes,
-    key: bytes,
-    iv: bytes,
-) -> bytes:
-    """Encrypt any-length bytes with AES-128 CFB-128.
-    
-        Args:
-            data: Binary input; for ciphertext, the format depends on the selected mode.
-            key: Secret key (16 bytes for AES-128; arbitrary bytes for HMAC).
-            iv: 16-byte initialization vector or CTR initial counter.
-    
-        Returns:
-            Binary result.
-    
-        Raises:
-            ValueError or PaddingError on malformed keys, IVs or padding.
+class _CFB128Context:
+    """Keep the CFB-128 register and partial-block position across updates.
+
+    A CFB-128 feedback register must contain a complete AES block. If an
+    update ends partway through a block, the unused keystream bytes and the
+    partial ciphertext are retained until the rest of that block arrives.
     """
-    validate_key(key)
-    validate_iv(iv)
 
-    cipher = AES.new(
-        key,
-        AES.MODE_ECB,
-    )
+    def __init__(self, key: bytes, iv: bytes, *, decrypt: bool = False) -> None:
+        """Initialize a CFB-128 encryptor or decryptor with a 16-byte IV."""
+        validate_key(key)
+        validate_iv(iv)
+        self._cipher = AES.new(key, AES.MODE_ECB)
+        self._feedback = iv
+        self._keystream = b""
+        self._pending_ciphertext = bytearray()
+        self._position = 0
+        self._decrypt = decrypt
 
-    encrypted = bytearray()
+    def update(self, data: bytes) -> bytes:
+        """Transform bytes, including any incomplete block, without padding."""
+        output = bytearray()
+        offset = 0
 
-    feedback = iv
+        while offset < len(data):
+            if self._position == 0:
+                self._keystream = self._cipher.encrypt(self._feedback)
 
-    for offset in range(
-        0,
-        len(data),
-        BLOCK_SIZE,
-    ):
-        block = data[
-            offset:offset + BLOCK_SIZE
-        ]
+            count = min(BLOCK_SIZE - self._position, len(data) - offset)
+            block = data[offset:offset + count]
+            segment = xor_bytes(
+                block,
+                self._keystream[self._position:self._position + count],
+            )
+            output.extend(segment)
 
-        stream = cipher.encrypt(
-            feedback
-        )
+            ciphertext = block if self._decrypt else segment
+            self._pending_ciphertext.extend(ciphertext)
+            self._position += count
+            offset += count
 
-        encrypted_block = xor_bytes(
-            block,
-            stream[:len(block)],
-        )
+            if self._position == BLOCK_SIZE:
+                self._feedback = bytes(self._pending_ciphertext)
+                self._pending_ciphertext.clear()
+                self._position = 0
 
-        encrypted.extend(
-            encrypted_block
-        )
-
-        feedback = encrypted_block
-
-    return bytes(encrypted)
+        return bytes(output)
 
 
-def decrypt_cfb(
-    data: bytes,
-    key: bytes,
-    iv: bytes,
-) -> bytes:
-    """Decrypt any-length bytes with AES-128 CFB-128.
-    
-        Args:
-            data: Binary input; for ciphertext, the format depends on the selected mode.
-            key: Secret key (16 bytes for AES-128; arbitrary bytes for HMAC).
-            iv: 16-byte initialization vector or CTR initial counter.
-    
-        Returns:
-            Binary result.
-    
-        Raises:
-            ValueError or PaddingError on malformed keys, IVs or padding.
+def encrypt_cfb(data: bytes, key: bytes, iv: bytes) -> bytes:
+    """Encrypt any number of bytes using AES-128 CFB-128 without padding.
+
+    Args:
+        data: Plaintext, including a possible incomplete final block.
+        key: AES-128 key (16 bytes).
+        iv: Initialization vector (16 bytes); must not be reused with a key.
+
+    Returns:
+        Ciphertext with the same length as the plaintext.
+
+    Raises:
+        ValueError: If the key or IV length is invalid.
+
+    Security:
+        CFB provides confidentiality, not message authentication.
+        The caller must ensure IV safety; this low-level function does not
+        reserve IVs in the persistent nonce registry.
     """
-    validate_key(key)
-    validate_iv(iv)
+    return _CFB128Context(key, iv).update(data)
 
-    cipher = AES.new(
-        key,
-        AES.MODE_ECB,
-    )
 
-    decrypted = bytearray()
+def decrypt_cfb(data: bytes, key: bytes, iv: bytes) -> bytes:
+    """Decrypt any number of bytes using AES-128 CFB-128 without padding.
 
-    feedback = iv
+    Args:
+        data: Ciphertext, including a possible incomplete final block.
+        key: AES-128 key (16 bytes).
+        iv: Initialization vector used during encryption (16 bytes).
 
-    for offset in range(
-        0,
-        len(data),
-        BLOCK_SIZE,
-    ):
-        block = data[
-            offset:offset + BLOCK_SIZE
-        ]
+    Returns:
+        Plaintext with the same length as the ciphertext.
 
-        stream = cipher.encrypt(
-            feedback
-        )
+    Raises:
+        ValueError: If the key or IV length is invalid.
 
-        plaintext_block = xor_bytes(
-            block,
-            stream[:len(block)],
-        )
-
-        decrypted.extend(
-            plaintext_block
-        )
-
-        feedback = block
-
-    return bytes(decrypted)
+    Security:
+        This mode does not authenticate ciphertext. Prefer GCM or EtM when
+        tampering must be detected.
+    """
+    return _CFB128Context(key, iv, decrypt=True).update(data)
